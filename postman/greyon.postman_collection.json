@@ -84,6 +84,14 @@
     {
       "key": "faq_page_id",
       "value": ""
+    },
+    {
+      "key": "panorama_id",
+      "value": "1"
+    },
+    {
+      "key": "hotspot_id",
+      "value": "1"
     }
   ],
   "item": [
@@ -2024,6 +2032,197 @@
                 ],
                 "url": "{{base_url}}/admin/room-types/{{room_type_id}}"
               }
+            },
+            {
+              "name": "360 photos",
+              "item": [
+                {
+                  "name": "List 360 photos",
+                  "request": {
+                    "method": "GET",
+                    "header": [
+                      {
+                        "key": "Accept",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": "{{base_url}}/admin/room-types/{{room_type_id}}/panoramas"
+                  }
+                },
+                {
+                  "name": "Upload 360 photos (up to 20, jpg/jpeg/webp, 35 MB each; copy a photo id into panorama_id)",
+                  "request": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Accept",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": "{{base_url}}/admin/room-types/{{room_type_id}}/panoramas",
+                    "body": {
+                      "mode": "formdata",
+                      "formdata": [
+                        {
+                          "key": "panoramas[]",
+                          "type": "file",
+                          "src": []
+                        },
+                        {
+                          "key": "panoramas[]",
+                          "type": "file",
+                          "src": []
+                        }
+                      ]
+                    },
+                    "description": "Choose files in the form-data rows. Big photos are compressed to webp (max 8192 px) automatically. A single file can be sent as `panorama`."
+                  }
+                },
+                {
+                  "name": "Update 360 photo (caption / published)",
+                  "request": {
+                    "method": "PATCH",
+                    "header": [
+                      {
+                        "key": "Accept",
+                        "value": "application/json"
+                      },
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": "{{base_url}}/admin/room-types/{{room_type_id}}/panoramas/{{panorama_id}}",
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"caption\": \"Living room\",\n  \"isPublished\": true\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "name": "Reorder 360 photos",
+                  "request": {
+                    "method": "PATCH",
+                    "header": [
+                      {
+                        "key": "Accept",
+                        "value": "application/json"
+                      },
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": "{{base_url}}/admin/room-types/{{room_type_id}}/panoramas/reorder",
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"ids\": [\n    1,\n    2\n  ]\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    },
+                    "description": "`ids` is the full new order. Use real photo ids."
+                  }
+                },
+                {
+                  "name": "Delete 360 photo",
+                  "request": {
+                    "method": "DELETE",
+                    "header": [
+                      {
+                        "key": "Accept",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": "{{base_url}}/admin/room-types/{{room_type_id}}/panoramas/{{panorama_id}}"
+                  }
+                },
+                {
+                  "name": "List hotspots",
+                  "request": {
+                    "method": "GET",
+                    "header": [
+                      {
+                        "key": "Accept",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": "{{base_url}}/admin/room-types/{{room_type_id}}/panoramas/{{panorama_id}}/hotspots"
+                  }
+                },
+                {
+                  "name": "Create hotspot (link to another photo; copy id into hotspot_id)",
+                  "request": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Accept",
+                        "value": "application/json"
+                      },
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": "{{base_url}}/admin/room-types/{{room_type_id}}/panoramas/{{panorama_id}}/hotspots",
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"targetPanoramaId\": 2,\n  \"yaw\": 45,\n  \"pitch\": -5,\n  \"label\": \"Bedroom\"\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "name": "Update hotspot",
+                  "request": {
+                    "method": "PATCH",
+                    "header": [
+                      {
+                        "key": "Accept",
+                        "value": "application/json"
+                      },
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": "{{base_url}}/admin/room-types/{{room_type_id}}/panoramas/{{panorama_id}}/hotspots/{{hotspot_id}}",
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"yaw\": 60,\n  \"pitch\": 0,\n  \"label\": \"Bedroom door\"\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "name": "Delete hotspot",
+                  "request": {
+                    "method": "DELETE",
+                    "header": [
+                      {
+                        "key": "Accept",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": "{{base_url}}/admin/room-types/{{room_type_id}}/panoramas/{{panorama_id}}/hotspots/{{hotspot_id}}"
+                  }
+                }
+              ]
             }
           ]
         },
@@ -2177,6 +2376,46 @@
                   }
                 }
               }
+            },
+            {
+              "name": "Quick book — availability (rooms left and price for the dates)",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{base_url}}/admin/reservations/quick/availability?hotelId={{hotel_id}}&checkIn=2026-12-10&checkOut=2026-12-13&guests=2&rooms=1"
+              }
+            },
+            {
+              "name": "Quick book — create (confirmed and paid; price is set by the server)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{base_url}}/admin/reservations/quick",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"roomTypeId\": \"{{room_type_id}}\",\n  \"checkIn\": \"2026-12-10\",\n  \"checkOut\": \"2026-12-13\",\n  \"guests\": 2,\n  \"rooms\": 1,\n  \"guestFullName\": \"Walk In Guest\",\n  \"guestPhone\": \"012345678\",\n  \"guestEmail\": \"\",\n  \"paymentMethod\": \"cash\",\n  \"source\": \"walk_in\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "description": "paymentMethod: cash, aba_qr or card. source: admin, phone, walk_in or email. guestEmail is optional. A total in the body is ignored."
+              }
             }
           ]
         },
@@ -2233,6 +2472,19 @@
                     }
                   }
                 }
+              }
+            },
+            {
+              "name": "Export guests CSV",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{base_url}}/admin/guests/export"
               }
             }
           ]

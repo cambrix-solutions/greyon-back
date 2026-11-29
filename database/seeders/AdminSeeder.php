@@ -14,8 +14,8 @@ use Illuminate\Database\Seeder;
  *
  * Main seat for the org admin is the live `Admin` package
  * (`packages.name = Admin`) — same row PackageSeeder upserts from the
- * database shape. City managers each get their matching
- * `Manager · <City>` package with `location_ids` on the assignment.
+ * database shape. City managers all get the one
+ * `Manager` package, each with their own `location_ids` on the assignment.
  *
  * Production-safe: existing accounts keep their password; only new
  * demo rows get `password`. Re-running still re-attaches the intended
@@ -31,9 +31,9 @@ class AdminSeeder extends Seeder
         // Main org package — follow whatever PackageSeeder named "Admin".
         $this->makeAdmin('admin@greyon.com.kh', 'Admin', 'Admin');
 
-        $this->makeAdmin('pp@greyon.com.kh', 'Phnom Penh Manager', 'Manager · Phnom Penh', locationSlug: 'phnom-penh');
-        $this->makeAdmin('kp@greyon.com.kh', 'Kampot Manager', 'Manager · Kampot', locationSlug: 'kampot');
-        $this->makeAdmin('sv@greyon.com.kh', 'Sihanoukville Manager', 'Manager · Sihanoukville', locationSlug: 'sihanoukville');
+        $this->makeAdmin('pp@greyon.com.kh', 'Phnom Penh Manager', 'Manager', locationSlug: 'phnom-penh');
+        $this->makeAdmin('kp@greyon.com.kh', 'Kampot Manager', 'Manager', locationSlug: 'kampot');
+        $this->makeAdmin('sv@greyon.com.kh', 'Sihanoukville Manager', 'Manager', locationSlug: 'sihanoukville');
     }
 
     private function makeAdmin(string $email, string $name, string $packageName, ?string $locationSlug = null): void

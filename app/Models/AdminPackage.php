@@ -10,7 +10,7 @@ use Illuminate\Database\Eloquent\Relations\Pivot;
  * `hotel_ids` get array casts. Each row is one package *assignment*
  * and carries its own scope: the same package can be granted to two
  * different admins with two different location/hotel scopes (e.g. the
- * same `Manager · Kampot` package assigned to two different admins
+ * same `Manager` package assigned to two different admins
  * with two different `location_ids`, if a developer wanted that), and
  * one
  * admin can hold several differently-scoped packages at once. See

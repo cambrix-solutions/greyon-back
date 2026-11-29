@@ -15,9 +15,8 @@ return new class extends Migration
      *
      * `location_ids`/`hotel_ids` live here, not on `admins` — each
      * package *assignment* carries its own scope, not the admin as a
-     * whole. This is what lets the same package (e.g. "Manager ·
-     * Content+") be granted to two different admins scoped to two
-     * different locations, and lets one admin hold several
+     * whole. This is what lets the same package (e.g. "Manager") be granted to two different admins scoped to
+     * two different locations, and lets one admin hold several
      * differently-scoped packages at once instead of a single flat
      * locationIds/hotelIds pair applying to everything they hold. See
      * App\Models\AdminPackage (the pivot model) and

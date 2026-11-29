@@ -31,7 +31,7 @@
     },
     {
       "key": "package_id",
-      "value": ""
+      "value": "1"
     },
     {
       "key": "admin_package_id",
@@ -79,11 +79,11 @@
     },
     {
       "key": "booking_id",
-      "value": ""
+      "value": "2"
     },
     {
       "key": "faq_page_id",
-      "value": ""
+      "value": "4"
     },
     {
       "key": "panorama_id",
@@ -2445,7 +2445,7 @@
                     "value": "application/json"
                   }
                 ],
-                "url": "{{base_url}}/admin/guests/profile?email=guest@example.com"
+                "url": "{{base_url}}/admin/guests/profile?email=guest@greyon.test"
               }
             },
             {
@@ -2767,7 +2767,7 @@
                 "value": "application/json"
               }
             ],
-            "url": "{{base_url}}/locations/siem-reap"
+            "url": "{{base_url}}/locations/phnom-penh"
           }
         },
         {
@@ -2793,7 +2793,7 @@
                 "value": "application/json"
               }
             ],
-            "url": "{{base_url}}/hotels?locationSlug=siem-reap"
+            "url": "{{base_url}}/hotels?locationSlug=phnom-penh"
           }
         },
         {
@@ -2819,7 +2819,7 @@
                 "value": "application/json"
               }
             ],
-            "url": "{{base_url}}/hotels/riverside"
+            "url": "{{base_url}}/hotels/greyon-shv"
           }
         },
         {

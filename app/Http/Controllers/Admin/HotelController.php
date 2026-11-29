@@ -51,7 +51,7 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
  * ("this destination gets one hotel"), not of the admin doing the
  * creating. Round 12 (2026-09-22) capped every seeded package by
  * default — see `database/seeders/PackageSeeder.php`'s docblock: the
- * `Admin` package and all 3 `Manager · <City>` packages are all capped
+ * `Admin` package and the `Manager` package are both capped
  * at 3 (unlike `locations`, where only `Admin` can create at all — see
  * LocationController's docblock). A developer building a brand-new
  * package can still leave this uncapped by simply omitting a

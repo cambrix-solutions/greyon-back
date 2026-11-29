@@ -18,8 +18,9 @@ use Illuminate\Database\Seeder;
  *     plus public product surfaces. Caps: locations, hotels per
  *     location, and managers are unlimited (`null`). Permission
  *     `locations_create` is granted.
- *   - `Manager · <City>` × 3 — same feature set as live Manager rows,
- *     same "no create destination" rule (`locations` limit 0, no
+ *   - `Manager` — one seat for every city. The destination is picked when
+ *     the person is added or invited (it lives on the seat, not on the
+ *     package). No "create destination" rule (`locations` limit 0, no
  *     `locations_create`). Hotels per location are unlimited (`null`).
  *
  * Permissions are derived from the package's features, minus any
@@ -49,9 +50,10 @@ class PackageSeeder extends Seeder
             limits: ['locations' => null, 'hotels_per_location' => null, 'managers' => null],
         );
 
-        // City manager seats — feature set taken from live Manager · *
-        // rows (enquiries / media / features included; no public keys,
-        // no users / settings). Destination create stays denied (Admin may now create).
+        // One Manager seat for every city; the destination is chosen when the
+        // person is added. Feature set taken from the live Manager rows
+        // (enquiries / media / features included; no public keys, no users /
+        // settings). Destination create stays denied.
         // `media` is intentional: product (Seth, 2026-09-22) — Managers keep
         // scoped Media when the library is fully built (not Admin-only).
         $managerFeatureKeys = [
@@ -73,19 +75,16 @@ class PackageSeeder extends Seeder
             'guests',
             'reports',
         ];
-        $managerLimits = ['locations' => 0, 'hotels_per_location' => null];
 
-        foreach (['Phnom Penh', 'Kampot', 'Sihanoukville'] as $city) {
-            $this->makePackage(
-                "Manager · {$city}",
-                "Location-scoped content, rooms, rates, reservations and news for {$city} — can add hotels here without a quantity cap, cannot create new destinations.",
-                null,
-                ['manager'],
-                $managerFeatureKeys,
-                limits: $managerLimits,
-                denyPermissionKeys: ['locations_create'],
-            );
-        }
+        $this->makePackage(
+            'Manager',
+            'Destination-scoped content, rooms, rates, reservations and news — can add hotels in their destination without a quantity cap, cannot create new destinations. The destination is chosen when the person is added.',
+            null,
+            ['manager'],
+            $managerFeatureKeys,
+            limits: ['locations' => 0, 'hotels_per_location' => null],
+            denyPermissionKeys: ['locations_create'],
+        );
     }
 
     /**

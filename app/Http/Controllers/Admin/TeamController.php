@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Http\Controllers\Concerns\BuildsAdminAuthResponse;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\AdminResource;
 use App\Http\Resources\PackageResource;
@@ -40,6 +41,8 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
  */
 class TeamController extends Controller
 {
+    use BuildsAdminAuthResponse;
+
     private const PACKAGE_EAGER_LOAD = ['packages.roles', 'packages.features', 'packages.permissions', 'packages.limits'];
 
     public function __construct(
@@ -97,7 +100,12 @@ class TeamController extends Controller
             Password::broker('admins')->sendResetLink(['email' => $admin->email]);
         }
 
-        return response()->json(['admin' => new AdminResource($admin->load(self::PACKAGE_EAGER_LOAD))], 201);
+        // Same shape as login / invite-create so the SPA can send staff
+        // straight to the admin dashboard when an admin set a password.
+        return response()->json([
+            'mode' => 'create',
+            ...$this->adminAuthPayload($admin->load(self::PACKAGE_EAGER_LOAD)),
+        ], 201);
     }
 
     public function update(Request $request, Admin $target): JsonResponse

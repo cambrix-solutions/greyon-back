@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Admin\Auth;
 
+use App\Http\Controllers\Concerns\BuildsAdminAuthResponse;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\Auth\LoginRequest;
 use App\Http\Resources\AdminResource;
@@ -12,15 +13,17 @@ use Illuminate\Support\Facades\Auth;
 
 class AuthenticatedSessionController extends Controller
 {
+    use BuildsAdminAuthResponse;
+
     public function store(LoginRequest $request): JsonResponse
     {
         $request->authenticate();
 
         $request->session()->regenerate();
 
-        $admin = Auth::guard('admin')->user()->load(['packages.roles', 'packages.features', 'packages.permissions']);
+        $admin = Auth::guard('admin')->user();
 
-        return response()->json(['admin' => new AdminResource($admin)]);
+        return response()->json($this->adminAuthPayload($admin));
     }
 
     public function destroy(Request $request): JsonResponse
@@ -41,13 +44,13 @@ class AuthenticatedSessionController extends Controller
 
         return response()->json([
             'admin' => new AdminResource($admin),
-            // Effective access across every role this person holds: the SPA
-            // hides menu items and buttons from this; the API enforces it.
             'access' => [
                 'isGlobal' => $access->isGlobal($admin),
+                'roles' => $access->effectiveRoles($admin),
                 'features' => (object) $access->effectiveFeatureActions($admin),
                 'permissionKeys' => $access->effectivePermissionKeys($admin),
             ],
+            'redirectTo' => '/admin',
         ]);
     }
 }

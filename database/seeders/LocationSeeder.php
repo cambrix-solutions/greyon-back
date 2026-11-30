@@ -10,8 +10,8 @@ use Illuminate\Support\Facades\Storage;
  * Seeds the 3 live destinations: Phnom Penh, Kampot, Sihanoukville.
  * AdminSeeder resolves each manager's location by slug (not id), so
  * this must still run before AdminSeeder. Kampot and Sihanoukville were
- * added in Round 12 (2026-09-22) so the `Manager · Kampot` /
- * `Manager · Sihanoukville` packages have a real location to be scoped
+ * added in Round 12 (2026-09-22) so the `Manager` seats for Kampot /
+ * Sihanoukville have a real location to be scoped
  * to — see PackageSeeder.
  *
  * No `siem-reap` entry (removed 2026-09-30): never had any hotels,

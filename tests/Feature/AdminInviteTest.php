@@ -2,12 +2,17 @@
 
 namespace Tests\Feature;
 
+use App\Mail\AdminInviteMail;
 use App\Models\Admin;
 use App\Models\AdminInvite;
 use App\Models\Feature;
 use App\Models\Package;
 use App\Models\Role;
+use App\Models\User;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Schema;
 use Laravel\Socialite\Contracts\Provider;
 use Laravel\Socialite\Facades\Socialite;
 use Laravel\Socialite\Two\User as SocialUser;
@@ -21,6 +26,22 @@ class AdminInviteTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+
+        // users migration's follow-up uses MySQL MODIFY; build a sqlite-safe
+        // users table here so guest-Google + pending-invite can be tested.
+        Schema::create('users', function (Blueprint $table) {
+            $table->id();
+            $table->string('name');
+            $table->string('email')->unique();
+            $table->string('password')->nullable();
+            $table->string('google_id')->nullable()->unique();
+            $table->enum('role', ['guest', 'manager'])->default('guest');
+            $table->string('phone')->nullable();
+            $table->enum('status', ['active', 'inactive', 'suspended'])->default('active');
+            $table->timestamp('email_verified_at')->nullable();
+            $table->rememberToken();
+            $table->timestamps();
+        });
 
         foreach ([
             '0001_01_01_000003_create_admins_table',
@@ -71,6 +92,15 @@ class AdminInviteTest extends TestCase
         return $seat;
     }
 
+    private function managerSeat(): Package
+    {
+        $seat = Package::create(['name' => 'Manager', 'is_system' => true]);
+        $seat->roles()->sync([Role::where('name', 'manager')->value('id')]);
+        $seat->features()->sync(Feature::where('key', 'bookings')->pluck('id'));
+
+        return $seat;
+    }
+
     private function invitePayload(Package $seat, array $over = []): array
     {
         return array_merge([
@@ -87,6 +117,7 @@ class AdminInviteTest extends TestCase
 
         $provider = \Mockery::mock(Provider::class);
         $provider->shouldReceive('user')->andReturn($user);
+        $provider->shouldReceive('redirect')->andReturn(redirect('https://accounts.google.com'));
         Socialite::shouldReceive('driver')->with('google')->andReturn($provider);
     }
 
@@ -98,8 +129,10 @@ class AdminInviteTest extends TestCase
         $response = $this->actingAs($this->orgAdmin(), 'admin')
             ->postJson('/admin/invites', $this->invitePayload($seat), self::JSON)
             ->assertCreated()
+            ->assertJsonPath('mode', 'invite')
             ->assertJsonPath('invite.email', 'dara@example.com')
-            ->assertJsonPath('invite.status', 'pending');
+            ->assertJsonPath('invite.status', 'pending')
+            ->assertJsonPath('emailSent', true);
 
         $this->assertStringStartsWith('https://spa.test/admin/accept-invite?token=', $response->json('inviteUrl'));
         $token = substr($response->json('inviteUrl'), strlen('https://spa.test/admin/accept-invite?token='));
@@ -107,6 +140,58 @@ class AdminInviteTest extends TestCase
         // only the hash is stored
         $this->assertDatabaseMissing('admin_invites', ['token_hash' => $token]);
         $this->assertNotNull(AdminInvite::findByToken($token));
+
+        Mail::assertSent(AdminInviteMail::class, function (AdminInviteMail $mail) {
+            return $mail->hasTo('dara@example.com');
+        });
+    }
+
+    public function test_create_mode_makes_a_login_ready_admin(): void
+    {
+        Mail::fake();
+        $seat = $this->seat();
+
+        $response = $this->actingAs($this->orgAdmin(), 'admin')
+            ->postJson('/admin/invites', $this->invitePayload($seat, [
+                'mode' => 'create',
+                'password' => 'secret-pass',
+            ]), self::JSON)
+            ->assertCreated()
+            ->assertJsonPath('mode', 'create')
+            ->assertJsonPath('admin.email', 'dara@example.com')
+            ->assertJsonPath('redirectTo', '/admin')
+            ->assertJsonPath('access.roles.0', 'hotel_admin');
+
+        Mail::assertNothingSent();
+
+        $admin = Admin::where('email', 'dara@example.com')->first();
+        $this->assertNotNull($admin);
+        $this->assertSame([$seat->id], $admin->packages()->pluck('packages.id')->all());
+        $this->assertSame([7], $admin->packages->first()->pivot->hotel_ids);
+
+        Auth::guard('admin')->logout();
+
+        $this->postJson('/admin/login', [
+            'email' => 'dara@example.com',
+            'password' => 'secret-pass',
+        ], self::JSON)
+            ->assertOk()
+            ->assertJsonPath('redirectTo', '/admin')
+            ->assertJsonPath('access.roles.0', 'hotel_admin');
+    }
+
+    public function test_create_mode_requires_password_and_name(): void
+    {
+        $seat = $this->seat();
+
+        $this->actingAs($this->orgAdmin(), 'admin')
+            ->postJson('/admin/invites', [
+                'mode' => 'create',
+                'email' => 'dara@example.com',
+                'packages' => [['packageId' => $seat->id, 'hotelIds' => [7]]],
+            ], self::JSON)
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['password', 'name']);
     }
 
     public function test_invite_needs_a_scope_for_a_scoped_seat(): void
@@ -190,7 +275,88 @@ class AdminInviteTest extends TestCase
         $this->assertSame('g-1', $admin->google_id);
         $this->assertSame('active', $admin->status);
         $this->assertSame([$seat->id], $admin->packages()->pluck('packages.id')->all());
+        $this->assertSame([7], $admin->packages->first()->pivot->hotel_ids);
         $this->assertSame('accepted', AdminInvite::findByToken($token)->status());
+    }
+
+    public function test_google_exchange_returns_roles_and_redirect_hint(): void
+    {
+        $this->actingAs($this->orgAdmin(), 'admin');
+        $seat = $this->managerSeat();
+        $url = $this->postJson('/admin/invites', $this->invitePayload($seat, [
+            'packages' => [['packageId' => $seat->id, 'locationIds' => [2]]],
+        ]), self::JSON)->json('inviteUrl');
+        $token = substr($url, strpos($url, 'token=') + 6);
+
+        $this->fakeGoogle('dara@example.com');
+        $redirect = $this->withSession(['admin_google_invite' => $token])
+            ->get('/admin/auth/google/callback?code=abc')
+            ->headers->get('Location');
+
+        $ticket = substr($redirect, strpos($redirect, 'ticket=') + 7);
+
+        $this->postJson('/admin/auth/google/exchange', ['ticket' => $ticket], self::JSON)
+            ->assertOk()
+            ->assertJsonPath('redirectTo', '/admin')
+            ->assertJsonPath('access.roles.0', 'manager')
+            ->assertJsonPath('admin.packages.0.locationIds', [2]);
+
+        $admin = Admin::where('email', 'dara@example.com')->first();
+        $this->assertSame([2], $admin->packages->first()->pivot->location_ids);
+    }
+
+    public function test_existing_admin_accepting_invite_gets_the_seat(): void
+    {
+        $this->actingAs($this->orgAdmin(), 'admin');
+        $seat = $this->seat();
+        $existing = Admin::factory()->create(['email' => 'dara@example.com', 'google_id' => null]);
+
+        $url = $this->postJson('/admin/invites', $this->invitePayload($seat), self::JSON);
+        // Can't invite existing — so seed the invite row directly for this case.
+        $this->assertTrue($url->status() === 422);
+
+        [$plain, $hash] = AdminInvite::newToken();
+        $invite = AdminInvite::create([
+            'email' => 'dara@example.com',
+            'name' => 'Dara',
+            'token_hash' => $hash,
+            'packages' => [['packageId' => $seat->id, 'locationIds' => [], 'hotelIds' => [7]]],
+            'invited_by_admin_id' => $this->orgAdmin()->id,
+            'expires_at' => now()->addDay(),
+        ]);
+
+        $this->fakeGoogle('dara@example.com', 'g-existing');
+        $this->withSession(['admin_google_invite' => $plain])->get('/admin/auth/google/callback?code=abc')
+            ->assertRedirectContains('/admin/auth/google/complete?ticket=');
+
+        $existing->refresh();
+        $this->assertSame('g-existing', $existing->google_id);
+        $this->assertSame([$seat->id], $existing->packages()->pluck('packages.id')->all());
+        $this->assertSame('accepted', $invite->fresh()->status());
+    }
+
+    public function test_guest_google_with_pending_invite_lands_on_admin_complete(): void
+    {
+        $this->actingAs($this->orgAdmin(), 'admin');
+        $seat = $this->seat();
+        $this->postJson('/admin/invites', $this->invitePayload($seat), self::JSON)->assertCreated();
+
+        // Pre-existing guest Google user (public site).
+        User::factory()->create([
+            'email' => 'dara@example.com',
+            'google_id' => 'g-guest',
+            'role' => 'guest',
+        ]);
+
+        $this->fakeGoogle('dara@example.com', 'g-guest');
+
+        $this->get('/auth/google/callback?code=abc')
+            ->assertRedirectContains('https://spa.test/admin/auth/google/complete?ticket=');
+
+        $admin = Admin::where('email', 'dara@example.com')->first();
+        $this->assertNotNull($admin);
+        $this->assertSame([$seat->id], $admin->packages()->pluck('packages.id')->all());
+        $this->assertSame('accepted', AdminInvite::where('email', 'dara@example.com')->latest('id')->first()->status());
     }
 
     public function test_google_email_must_match_the_invite(): void
@@ -222,7 +388,9 @@ class AdminInviteTest extends TestCase
 
         $this->postJson('/admin/auth/google/exchange', ['ticket' => str_repeat('a', 64)], self::JSON)
             ->assertOk()
-            ->assertJsonPath('admin.id', $admin->id);
+            ->assertJsonPath('admin.id', $admin->id)
+            ->assertJsonPath('redirectTo', '/admin')
+            ->assertJsonPath('access.roles.0', 'admin');
 
         $this->postJson('/admin/auth/google/exchange', ['ticket' => str_repeat('a', 64)], self::JSON)->assertStatus(419);
     }

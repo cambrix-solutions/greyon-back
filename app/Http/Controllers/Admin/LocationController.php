@@ -80,8 +80,8 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
  * counted from `locations.created_by_admin_id`, which this method sets
  * on every location it creates. Round 12 (2026-09-22) capped every
  * seeded package by default — see `database/seeders/PackageSeeder.php`'s
- * docblock: the sole `Admin` package is capped at 3, and all 3
- * `Manager · <City>` packages are capped at 0 (can't add locations at
+ * docblock: the sole `Admin` package is capped at 3, and
+ * the `Manager` package is capped at 0 (can't add locations at
  * all — "no adding properties"). `effectiveLimit()` returns `null` for
  * "no cap," so a developer building a brand-new, genuinely uncapped
  * package can still get one by simply omitting a `locations` limit row

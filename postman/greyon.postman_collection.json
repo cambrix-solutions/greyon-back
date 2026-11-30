@@ -2624,13 +2624,52 @@
                 "url": "{{base_url}}/admin/invites",
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"email\": \"new.staff@example.com\",\n  \"name\": \"New Staff\",\n  \"packages\": [\n    {\n      \"packageId\": \"{{package_id}}\",\n      \"locationIds\": [\n        \"{{location_id}}\"\n      ],\n      \"hotelIds\": []\n    }\n  ]\n}",
+                  "raw": "{\n  \"mode\": \"invite\",\n  \"email\": \"new.staff@example.com\",\n  \"name\": \"New Staff\",\n  \"packages\": [\n    {\n      \"packageId\": \"{{package_id}}\",\n      \"locationIds\": [\n        \"{{location_id}}\"\n      ],\n      \"hotelIds\": []\n    }\n  ]\n}",
                   "options": {
                     "raw": {
                       "language": "json"
                     }
                   }
                 }
+              }
+            },
+            {
+              "name": "Create staff account (login-ready)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{base_url}}/admin/invites",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"mode\": \"create\",\n  \"email\": \"desk@example.com\",\n  \"name\": \"Front Desk\",\n  \"password\": \"ChangeMe123\",\n  \"packages\": [\n    {\n      \"packageId\": \"{{package_id}}\",\n      \"locationIds\": [\n        \"{{location_id}}\"\n      ],\n      \"hotelIds\": [\n        \"{{hotel_id}}\"\n      ]\n    }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "Hotels by destination (invite form)",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{base_url}}/admin/hotels?locationId={{location_id}}"
               }
             },
             {

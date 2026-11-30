@@ -20,8 +20,8 @@ use Illuminate\Database\Seeder;
  *     `locations_create` is granted.
  *   - `Manager` — one seat for every city. The destination is picked when
  *     the person is added or invited (it lives on the seat, not on the
- *     package). No "create destination" rule (`locations` limit 0, no
- *     `locations_create`). Hotels per location are unlimited (`null`).
+ *     package). Cannot create destinations (no `locations_create`; the
+ *     `locations` limit stays unlimited so a seat can hold any destination). Hotels per location are unlimited (`null`).
  *
  * Permissions are derived from the package's features, minus any
  * explicitly denied keys.
@@ -82,7 +82,7 @@ class PackageSeeder extends Seeder
             null,
             ['manager'],
             $managerFeatureKeys,
-            limits: ['locations' => 0, 'hotels_per_location' => null],
+            limits: ['locations' => null, 'hotels_per_location' => null],
             denyPermissionKeys: ['locations_create'],
         );
     }

@@ -113,25 +113,25 @@ class SeatAssignmentService
     }
 
     /**
+     * Assignment-scope caps for a seat being handed to someone.
+     *
+     * Package `locations` (and the locations.locations feature pair) are
+     * *creation* limits — how many destinations the seat holder may add.
+     * Manager packages intentionally seed `locations: 0` (cannot create
+     * destinations; see 2026_11_14_000100_uncap_system_package_limits).
+     * That must not block assigning the person to destinations they will
+     * manage. A real per-person assignment cap applies only when
+     * `users.locations` is explicitly greater than zero.
+     *
      * @param  list<int>  $locationIds
      * @param  list<int>  $hotelIds
      */
     private function assertWithinLimits(Admin $actor, Package $package, array $locationIds, array $hotelIds): void
     {
         $locCap = $this->access->effectiveLimit($actor, 'users', 'locations');
-        if ($locCap === 0) {
-            $locCap = $this->access->effectiveLimit($actor, 'locations', 'locations');
-        }
-        if ($locCap !== null && count($locationIds) > $locCap) {
+        if ($locCap !== null && $locCap > 0 && count($locationIds) > $locCap) {
             throw ValidationException::withMessages([
                 'packages' => "Your seat allows at most {$locCap} locations per person.",
-            ]);
-        }
-
-        $pkgLoc = $package->limits->firstWhere('resource_key', 'locations');
-        if ($pkgLoc && $pkgLoc->max_count !== null && count($locationIds) > (int) $pkgLoc->max_count) {
-            throw ValidationException::withMessages([
-                'packages' => "This seat allows at most {$pkgLoc->max_count} locations.",
             ]);
         }
 

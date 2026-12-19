@@ -6,6 +6,8 @@ use App\Mail\AdminInviteMail;
 use App\Models\Admin;
 use App\Models\AdminInvite;
 use App\Models\Feature;
+use App\Models\Hotel;
+use App\Models\Location;
 use App\Models\Package;
 use App\Models\Role;
 use App\Models\User;
@@ -149,6 +151,91 @@ class AdminInviteTest extends TestCase
         Mail::assertSent(AdminInviteMail::class, function (AdminInviteMail $mail) {
             return $mail->hasTo('dara@example.com');
         });
+    }
+
+    public function test_invite_email_renders_branded_html_and_plain_text(): void
+    {
+        foreach ([
+            '2026_09_15_000001_create_locations_table',
+            '2026_09_15_000002_create_hotels_table',
+        ] as $file) {
+            (require database_path("migrations/$file.php"))->up();
+        }
+
+        $location = Location::create(['name' => 'Phnom Penh', 'slug' => 'phnom-penh', 'status' => 'published']);
+        $hotel = Hotel::create([
+            'location_id' => $location->id,
+            'name' => 'Greyon Hotel & Serviced Apartment',
+            'slug' => 'greyon-pp',
+            'status' => 'published',
+        ]);
+
+        $admin = $this->orgAdmin();
+        $admin->forceFill(['name' => 'Sophea Chan'])->save();
+        $seat = $this->seat();
+
+        [$plain, $hash] = AdminInvite::newToken();
+        $invite = AdminInvite::create([
+            'email' => 'dara@example.com',
+            'name' => 'Dara',
+            'token_hash' => $hash,
+            'packages' => [['packageId' => $seat->id, 'locationIds' => [$location->id], 'hotelIds' => [$hotel->id]]],
+            'invited_by_admin_id' => $admin->id,
+            'expires_at' => now()->addDays(AdminInvite::TTL_DAYS),
+        ]);
+
+        $url = 'https://spa.test/admin/accept-invite?token='.$plain;
+        $mail = new AdminInviteMail($invite, $admin, $url);
+        $html = $mail->render();
+        $text = view('emails.admin-invite-text', $mail->viewData())->render();
+
+        $this->assertSame("You're invited to the Greyon admin panel", $mail->envelope()->subject);
+        $this->assertStringContainsString('GREYON', $html);
+        $this->assertStringContainsString("You're invited", $html);
+        $this->assertStringContainsString('Sophea Chan invited you to the Greyon admin panel.', $html);
+        $this->assertStringContainsString('Hello Dara,', $html);
+        $this->assertStringContainsString('Front desk', $html);
+        $this->assertStringContainsString('Phnom Penh', $html);
+        $this->assertStringContainsString('Greyon Hotel &amp; Serviced Apartment', $html);
+        $this->assertStringContainsString('Accept invitation', $html);
+        $this->assertStringContainsString($url, $html);
+        $this->assertStringContainsString('dara@example.com', $html);
+        $this->assertStringContainsString('works once', $html);
+        $this->assertStringContainsString($invite->expires_at->timezone(config('app.timezone'))->format('j F Y'), $html);
+        $this->assertStringContainsString('no-reply', $html);
+        $this->assertStringContainsString("If you didn't expect this invitation, you can ignore it.", $html);
+        $this->assertStringNotContainsString('lorem', strtolower($html));
+
+        $this->assertStringContainsString('Sophea Chan invited you to the Greyon admin panel.', $text);
+        $this->assertStringContainsString('Seat: Front desk', $text);
+        $this->assertStringContainsString('Destination: Phnom Penh', $text);
+        $this->assertStringContainsString('Hotel: Greyon Hotel & Serviced Apartment', $text);
+        $this->assertStringNotContainsString('&amp;', $text);
+        $this->assertStringContainsString($url, $text);
+        $this->assertStringContainsString('dara@example.com', $text);
+        $this->assertStringContainsString('works once', $text);
+    }
+
+    public function test_invite_email_falls_back_when_the_inviter_has_no_name(): void
+    {
+        $admin = $this->orgAdmin();
+        $admin->forceFill(['name' => ''])->save();
+        $seat = $this->seat();
+
+        $invite = AdminInvite::create([
+            'email' => 'dara@example.com',
+            'name' => null,
+            'token_hash' => AdminInvite::newToken()[1],
+            'packages' => [['packageId' => $seat->id, 'hotelIds' => [7]]],
+            'invited_by_admin_id' => $admin->id,
+            'expires_at' => now()->addDays(AdminInvite::TTL_DAYS),
+        ]);
+
+        $html = (new AdminInviteMail($invite, $admin->fresh(), 'https://spa.test/admin/accept-invite?token=abc'))->render();
+
+        $this->assertStringContainsString('You were invited to the Greyon admin panel.', $html);
+        $this->assertStringNotContainsString('Hello ', $html);
+        $this->assertStringContainsString('Front desk', $html);
     }
 
     public function test_create_mode_makes_a_login_ready_admin(): void

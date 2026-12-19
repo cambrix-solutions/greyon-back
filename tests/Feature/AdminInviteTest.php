@@ -11,6 +11,7 @@ use App\Models\Role;
 use App\Models\User;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schema;
 use Laravel\Socialite\Contracts\Provider;
@@ -97,6 +98,10 @@ class AdminInviteTest extends TestCase
         $seat = Package::create(['name' => 'Manager', 'is_system' => true]);
         $seat->roles()->sync([Role::where('name', 'manager')->value('id')]);
         $seat->features()->sync(Feature::where('key', 'bookings')->pluck('id'));
+        // Production Manager seats: locations=0 means "cannot create
+        // destinations", not "cannot be assigned to any".
+        $seat->limits()->create(['resource_key' => 'locations', 'max_count' => 0]);
+        $seat->limits()->create(['resource_key' => 'hotels_per_location', 'max_count' => null]);
 
         return $seat;
     }
@@ -178,6 +183,46 @@ class AdminInviteTest extends TestCase
             ->assertOk()
             ->assertJsonPath('redirectTo', '/admin')
             ->assertJsonPath('access.roles.0', 'hotel_admin');
+    }
+
+    public function test_manager_with_locations_create_cap_zero_can_be_invited_to_a_destination(): void
+    {
+        Mail::fake();
+        $seat = $this->managerSeat();
+
+        $this->actingAs($this->orgAdmin(), 'admin')
+            ->postJson('/admin/invites', $this->invitePayload($seat, [
+                'packages' => [['packageId' => $seat->id, 'locationIds' => [3], 'hotelIds' => [7]]],
+            ]), self::JSON)
+            ->assertCreated()
+            ->assertJsonPath('mode', 'invite')
+            ->assertJsonPath('invite.email', 'dara@example.com');
+
+        $invite = AdminInvite::where('email', 'dara@example.com')->first();
+        $this->assertSame([['packageId' => $seat->id, 'locationIds' => [3], 'hotelIds' => [7]]], $invite->packages);
+    }
+
+    public function test_manager_with_locations_create_cap_zero_can_be_created_scoped_to_a_destination(): void
+    {
+        Mail::fake();
+        $seat = $this->managerSeat();
+
+        $this->actingAs($this->orgAdmin(), 'admin')
+            ->postJson('/admin/invites', $this->invitePayload($seat, [
+                'mode' => 'create',
+                'password' => 'secret-pass',
+                'packages' => [['packageId' => $seat->id, 'locationIds' => [3], 'hotelIds' => [7]]],
+            ]), self::JSON)
+            ->assertCreated()
+            ->assertJsonPath('mode', 'create')
+            ->assertJsonPath('access.roles.0', 'manager')
+            ->assertJsonPath('admin.packages.0.locationIds', [3])
+            ->assertJsonPath('admin.packages.0.hotelIds', [7]);
+
+        $admin = Admin::where('email', 'dara@example.com')->first();
+        $this->assertNotNull($admin);
+        $this->assertSame([3], $admin->packages->first()->pivot->location_ids);
+        $this->assertSame([7], $admin->packages->first()->pivot->hotel_ids);
     }
 
     public function test_create_mode_requires_password_and_name(): void
@@ -384,7 +429,7 @@ class AdminInviteTest extends TestCase
     public function test_ticket_exchange_logs_the_admin_in(): void
     {
         $admin = $this->orgAdmin();
-        \Illuminate\Support\Facades\Cache::put('admin_google_login_ticket:'.str_repeat('a', 64), $admin->id, now()->addMinute());
+        Cache::put('admin_google_login_ticket:'.str_repeat('a', 64), $admin->id, now()->addMinute());
 
         $this->postJson('/admin/auth/google/exchange', ['ticket' => str_repeat('a', 64)], self::JSON)
             ->assertOk()

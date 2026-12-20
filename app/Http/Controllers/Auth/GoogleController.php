@@ -3,7 +3,9 @@
 namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
+use App\Models\AdminInvite;
 use App\Models\User;
+use App\Services\AdminInviteAcceptanceService;
 use App\Services\BookingService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -20,10 +22,17 @@ use Laravel\Socialite\Two\InvalidStateException;
  * Browser redirect flow: /auth/google/redirect → Google → /auth/google/callback
  * → redirect to SPA with a one-time ticket → SPA POSTs /auth/google/exchange
  * (via same-origin proxy) to establish the session cookie.
+ *
+ * Exception: if this Google email has a pending staff invite, we accept it and
+ * hand the SPA an *admin* ticket (/admin/auth/google/complete) so the invitee
+ * lands on the admin dashboard instead of a guest account on the public site.
  */
 class GoogleController extends Controller
 {
-    public function __construct(private readonly BookingService $bookings) {}
+    public function __construct(
+        private readonly BookingService $bookings,
+        private readonly AdminInviteAcceptanceService $inviteAcceptance,
+    ) {}
 
     /**
      * Send the guest to Google's consent screen.
@@ -54,6 +63,30 @@ class GoogleController extends Controller
         }
 
         $googleEmail = strtolower(trim((string) $googleUser->getEmail()));
+        $verified = ($googleUser->user['email_verified'] ?? true) !== false;
+
+        if ($googleEmail === '' || ! $verified) {
+            return redirect("{$frontend}/sign-in?error=google_unverified");
+        }
+
+        // Existing Google-signed-in guest (or anyone using the public Google
+        // button) who has a pending staff invite → promote to admin seats.
+        $pendingInvite = AdminInvite::pending()
+            ->whereRaw('LOWER(email) = ?', [$googleEmail])
+            ->latest('id')
+            ->first();
+
+        if ($pendingInvite) {
+            $admin = $this->inviteAcceptance->accept($pendingInvite, $googleEmail, [
+                'googleId' => $googleUser->getId(),
+                'name' => $googleUser->getName() ?: $googleUser->getNickname(),
+            ]);
+
+            $ticket = Str::random(64);
+            Cache::put($this->adminTicketKey($ticket), $admin->id, now()->addMinutes(2));
+
+            return redirect("{$frontend}/admin/auth/google/complete?ticket={$ticket}");
+        }
 
         $user = User::where('google_id', $googleUser->getId())->first();
 
@@ -127,5 +160,10 @@ class GoogleController extends Controller
     private function ticketKey(string $ticket): string
     {
         return "google_login_ticket:{$ticket}";
+    }
+
+    private function adminTicketKey(string $ticket): string
+    {
+        return "admin_google_login_ticket:{$ticket}";
     }
 }

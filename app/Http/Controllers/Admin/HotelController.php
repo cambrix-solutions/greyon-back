@@ -79,7 +79,15 @@ class HotelController extends Controller
 
     public function index(Request $request): JsonResponse
     {
-        $hotels = Hotel::with(['location', 'services', 'products'])
+        // People / invite form: ?locationId= filters hotels for the selected
+        // destination so a Manager seat's Hotel select can be populated.
+        $query = Hotel::with(['location', 'services', 'products']);
+
+        if ($request->filled('locationId')) {
+            $query->where('location_id', (int) $request->query('locationId'));
+        }
+
+        $hotels = $query
             ->get()
             ->filter(fn (Hotel $hotel) => $this->adminCanAccessHotel($request, $hotel->id))
             ->values();

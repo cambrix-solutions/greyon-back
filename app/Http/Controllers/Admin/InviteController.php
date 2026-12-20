@@ -2,29 +2,38 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Http\Controllers\Concerns\BuildsAdminAuthResponse;
 use App\Http\Controllers\Controller;
+use App\Mail\AdminInviteMail;
 use App\Models\Admin;
 use App\Models\AdminInvite;
 use App\Models\Package;
 use App\Services\SeatAssignmentService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /**
- * People -> "Invite by Google". An org admin invites someone by email and
- * picks their seats (roles + location/hotel scope) up front. The invitee signs
- * in with any Google account whose email matches; the account is created then,
- * with no password (see Admin\Auth\GoogleInviteController).
+ * People -> Add person. Two modes on the same endpoint:
  *
- * The seat rules are exactly People/Team's (App\Services\SeatAssignmentService):
- * same assignable seats, same scope requirements, same limits.
+ *  (a) mode=invite (default): invite by email / Google. Creates a pending
+ *      AdminInvite and emails the accept link (synchronous; see AdminInviteMail).
+ *  (b) mode=create: create the admin account now with name/email/password and
+ *      seats so they can sign in at /admin/login immediately.
+ *
+ * Seat rules match People/Team (SeatAssignmentService). Direct create is also
+ * available at POST /admin/team (same payload shape minus mode).
  */
 class InviteController extends Controller
 {
+    use BuildsAdminAuthResponse;
+
+    private const PACKAGE_EAGER_LOAD = ['packages.roles', 'packages.features', 'packages.permissions'];
+
     public function __construct(private readonly SeatAssignmentService $seats) {}
 
     public function index(): JsonResponse
@@ -38,30 +47,20 @@ class InviteController extends Controller
     {
         $actor = $request->user('admin');
         $data = $this->validated($request);
+        $mode = $data['mode'] ?? 'invite';
 
         if (Admin::whereRaw('LOWER(email) = ?', [strtolower($data['email'])])->exists()) {
             throw ValidationException::withMessages(['email' => 'This person already has an account. Edit them in People instead.']);
         }
 
         $this->seats->assertWithinCreateLimit($actor);
-        $this->seats->resolve($data['packages'], $actor); // validates seats, scope and limits; throws on a bad entry
+        $packageSync = $this->seats->resolve($data['packages'], $actor);
 
-        // One live invite per email: a new one replaces any pending one.
-        AdminInvite::pending()->whereRaw('LOWER(email) = ?', [strtolower($data['email'])])
-            ->update(['revoked_at' => now()]);
+        if ($mode === 'create') {
+            return $this->createAccount($actor, $data, $packageSync);
+        }
 
-        [$plain, $hash] = AdminInvite::newToken();
-
-        $invite = AdminInvite::create([
-            'email' => strtolower($data['email']),
-            'name' => $data['name'] ?? null,
-            'token_hash' => $hash,
-            'packages' => $this->normalise($data['packages']),
-            'invited_by_admin_id' => $actor->id,
-            'expires_at' => now()->addDays(AdminInvite::TTL_DAYS),
-        ]);
-
-        return response()->json($this->withLink($invite, $plain, $actor), 201);
+        return $this->createInvite($actor, $data);
     }
 
     /** New link + new expiry; the old link stops working. */
@@ -81,6 +80,54 @@ class InviteController extends Controller
         $invite->update(['revoked_at' => now()]);
 
         return response()->json(['invite' => $this->present($invite->fresh('inviter'))]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @param  array<int, array{location_ids: ?list<int>, hotel_ids: ?list<int>}>  $packageSync
+     */
+    private function createAccount(Admin $actor, array $data, array $packageSync): JsonResponse
+    {
+        $admin = Admin::create([
+            'name' => $data['name'],
+            'email' => strtolower($data['email']),
+            'password' => Hash::make($data['password']),
+            'status' => 'active',
+            'created_by_admin_id' => $actor->id,
+        ]);
+        $admin->forceFill(['email_verified_at' => now()])->save();
+        $admin->packages()->sync($packageSync);
+
+        return response()->json([
+            'mode' => 'create',
+            ...$this->adminAuthPayload($admin->load(self::PACKAGE_EAGER_LOAD)),
+        ], 201);
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    private function createInvite(Admin $actor, array $data): JsonResponse
+    {
+        // One live invite per email: a new one replaces any pending one.
+        AdminInvite::pending()->whereRaw('LOWER(email) = ?', [strtolower($data['email'])])
+            ->update(['revoked_at' => now()]);
+
+        [$plain, $hash] = AdminInvite::newToken();
+
+        $invite = AdminInvite::create([
+            'email' => strtolower($data['email']),
+            'name' => $data['name'] ?? null,
+            'token_hash' => $hash,
+            'packages' => $this->normalise($data['packages']),
+            'invited_by_admin_id' => $actor->id,
+            'expires_at' => now()->addDays(AdminInvite::TTL_DAYS),
+        ]);
+
+        return response()->json([
+            'mode' => 'invite',
+            ...$this->withLink($invite, $plain, $actor),
+        ], 201);
     }
 
     private function findOpen(int $id): AdminInvite
@@ -104,8 +151,20 @@ class InviteController extends Controller
     private function validated(Request $request): array
     {
         return $request->validate([
+            'mode' => ['sometimes', Rule::in(['invite', 'create'])],
             'email' => ['required', 'email', 'max:255'],
-            'name' => ['nullable', 'string', 'max:255'],
+            'name' => [
+                Rule::requiredIf(fn () => ($request->input('mode') ?? 'invite') === 'create'),
+                'nullable',
+                'string',
+                'max:255',
+            ],
+            'password' => [
+                Rule::requiredIf(fn () => ($request->input('mode') ?? 'invite') === 'create'),
+                'nullable',
+                'string',
+                'min:8',
+            ],
             'packages' => ['required', 'array', 'min:1'],
             'packages.*.packageId' => ['required', 'integer'],
             'packages.*.locationIds' => ['array'],
@@ -129,9 +188,10 @@ class InviteController extends Controller
     }
 
     /**
-     * Create/resend response: the invite plus the one-time link (the token is
-     * not stored, so this is the only time it can be shown) and whether the
-     * email went out. The link lets the admin copy it when mail is not set up.
+     * Create/resend response: invite + one-time link + whether mail went out.
+     * Sending is synchronous (AdminInviteMail is not ShouldQueue) so a missing
+     * queue worker cannot strand the email. The link is still returned so the
+     * admin can copy it when mail is misconfigured.
      *
      * @return array<string, mixed>
      */
@@ -142,16 +202,8 @@ class InviteController extends Controller
 
         $emailSent = true;
         try {
-            $name = e($actor->name);
-            $link = e($url);
-            Mail::send([], [], function ($message) use ($invite, $name, $link) {
-                $message->to($invite->email)
-                    ->subject("You're invited to the Greyon admin panel")
-                    ->html("<p>{$name} invited you to the Greyon admin panel.</p>"
-                        .'<p>Open this link and sign in with Google using this email address:</p>'
-                        ."<p><a href=\"{$link}\">{$link}</a></p>"
-                        .'<p>The link works once and expires in '.AdminInvite::TTL_DAYS.' days.</p>');
-            });
+            // send() / sendNow — never queue. Prefer real SMTP via MAIL_* env.
+            Mail::to($invite->email)->send(new AdminInviteMail($invite, $actor, $url));
         } catch (\Throwable $e) {
             report($e);
             $emailSent = false;

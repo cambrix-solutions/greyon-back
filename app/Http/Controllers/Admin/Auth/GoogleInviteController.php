@@ -2,17 +2,17 @@
 
 namespace App\Http\Controllers\Admin\Auth;
 
+use App\Http\Controllers\Concerns\BuildsAdminAuthResponse;
 use App\Http\Controllers\Controller;
-use App\Http\Resources\AdminResource;
 use App\Models\Admin;
 use App\Models\AdminInvite;
 use App\Models\Package;
+use App\Services\AdminInviteAcceptanceService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Laravel\Socialite\Facades\Socialite;
 
@@ -25,7 +25,7 @@ use Laravel\Socialite\Facades\Socialite;
  * admin session cookie.
  *
  *  - With an invite token the Google email must match the invite email; the
- *    account is created (random unusable password) and the invited seats applied.
+ *    account is created (or an existing admin is upgraded) and invited seats applied.
  *  - Without one, only an existing admin (matched by google_id or email) may sign in.
  *
  * The OAuth client needs the admin callback registered as a second redirect
@@ -33,7 +33,11 @@ use Laravel\Socialite\Facades\Socialite;
  */
 class GoogleInviteController extends Controller
 {
+    use BuildsAdminAuthResponse;
+
     private const SESSION_KEY = 'admin_google_invite';
+
+    public function __construct(private readonly AdminInviteAcceptanceService $acceptance) {}
 
     /** Public: lets the accept page show who invited you and which email to use. */
     public function preview(string $token): JsonResponse
@@ -135,7 +139,7 @@ class GoogleInviteController extends Controller
         Auth::guard('admin')->login($admin, remember: true);
         $request->session()->regenerate();
 
-        return response()->json(['admin' => new AdminResource($admin->load(['packages.roles', 'packages.features', 'packages.permissions']))]);
+        return response()->json($this->adminAuthPayload($admin));
     }
 
     /** @return Admin|string  the admin, or an error code for the sign-in page */
@@ -151,42 +155,24 @@ class GoogleInviteController extends Controller
             return 'invite_email_mismatch';
         }
 
-        $admin = Admin::whereRaw('LOWER(email) = ?', [$email])->first();
-
-        if (! $admin) {
-            $admin = Admin::create([
-                'name' => $invite->name ?: ($google->getName() ?: $email),
-                'email' => $email,
-                'google_id' => $google->getId(),
-                'password' => Hash::make(Str::password(32)), // never used: Google-only
-                'status' => 'active',
-                'created_by_admin_id' => $invite->invited_by_admin_id,
-            ]);
-            $admin->forceFill(['email_verified_at' => now()])->save();
-        } elseif (! $admin->google_id) {
-            $admin->forceFill(['google_id' => $google->getId()])->save();
-        }
-
-        $sync = [];
-        $existing = Package::whereIn('id', array_column($invite->packages, 'packageId'))->pluck('id')->all();
-        foreach ($invite->packages as $entry) {
-            if (in_array($entry['packageId'], $existing, true)) {
-                $sync[$entry['packageId']] = [
-                    'location_ids' => ($entry['locationIds'] ?? []) ?: null,
-                    'hotel_ids' => ($entry['hotelIds'] ?? []) ?: null,
-                ];
-            }
-        }
-        $admin->packages()->syncWithoutDetaching($sync);
-
-        $invite->update(['accepted_at' => now(), 'admin_id' => $admin->id]);
-
-        return $admin;
+        return $this->acceptance->accept($invite, $email, [
+            'googleId' => $google->getId(),
+            'name' => $google->getName() ?: null,
+        ]);
     }
 
     /** @return Admin|string */
     private function existingAdmin($google, string $email): Admin|string
     {
+        // An existing Google user (or email match) with a pending invite — apply it.
+        $pending = AdminInvite::pending()->whereRaw('LOWER(email) = ?', [$email])->latest('id')->first();
+        if ($pending) {
+            return $this->acceptance->accept($pending, $email, [
+                'googleId' => $google->getId(),
+                'name' => $google->getName() ?: null,
+            ]);
+        }
+
         $admin = Admin::where('google_id', $google->getId())->first()
             ?? Admin::whereRaw('LOWER(email) = ?', [$email])->first();
 

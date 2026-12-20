@@ -3,10 +3,12 @@
 namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
+use App\Models\Admin;
 use App\Models\AdminInvite;
 use App\Models\User;
 use App\Services\AdminInviteAcceptanceService;
 use App\Services\BookingService;
+use App\Support\EmailIdentity;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -23,9 +25,10 @@ use Laravel\Socialite\Two\InvalidStateException;
  * → redirect to SPA with a one-time ticket → SPA POSTs /auth/google/exchange
  * (via same-origin proxy) to establish the session cookie.
  *
- * Exception: if this Google email has a pending staff invite, we accept it and
- * hand the SPA an *admin* ticket (/admin/auth/google/complete) so the invitee
- * lands on the admin dashboard instead of a guest account on the public site.
+ * Exception: if this Google email has a pending staff invite, or already
+ * belongs to an active admin, we hand the SPA an *admin* ticket
+ * (/admin/auth/google/complete) so the person lands on the admin dashboard
+ * instead of a guest account on the public site.
  */
 class GoogleController extends Controller
 {
@@ -72,9 +75,9 @@ class GoogleController extends Controller
         // Existing Google-signed-in guest (or anyone using the public Google
         // button) who has a pending staff invite → promote to admin seats.
         $pendingInvite = AdminInvite::pending()
-            ->whereRaw('LOWER(email) = ?', [$googleEmail])
             ->latest('id')
-            ->first();
+            ->get()
+            ->first(fn (AdminInvite $invite) => EmailIdentity::matches($invite->email, $googleEmail));
 
         if ($pendingInvite) {
             $admin = $this->inviteAcceptance->accept($pendingInvite, $googleEmail, [
@@ -82,10 +85,17 @@ class GoogleController extends Controller
                 'name' => $googleUser->getName() ?: $googleUser->getNickname(),
             ]);
 
-            $ticket = Str::random(64);
-            Cache::put($this->adminTicketKey($ticket), $admin->id, now()->addMinutes(2));
+            return $this->redirectAdminTicket($frontend, $admin);
+        }
 
-            return redirect("{$frontend}/admin/auth/google/complete?ticket={$ticket}");
+        // Active staff who hit the public Google button must never become guests.
+        $admin = $this->findActiveAdmin($googleUser->getId(), $googleEmail);
+        if ($admin) {
+            if (! $admin->google_id) {
+                $admin->forceFill(['google_id' => $googleUser->getId()])->save();
+            }
+
+            return $this->redirectAdminTicket($frontend, $admin);
         }
 
         $user = User::where('google_id', $googleUser->getId())->first();
@@ -155,6 +165,40 @@ class GoogleController extends Controller
         $this->bookings->claimForUser($user);
 
         return response()->json(['user' => $user]);
+    }
+
+    private function findActiveAdmin(string $googleId, string $email): ?Admin
+    {
+        $admin = Admin::where('google_id', $googleId)->first();
+        if ($admin?->isActive()) {
+            return $admin;
+        }
+
+        $byEmail = Admin::whereRaw('LOWER(email) = ?', [strtolower(trim($email))])->first();
+        if ($byEmail?->isActive()) {
+            return $byEmail;
+        }
+
+        if (! str_ends_with(EmailIdentity::normalize($email), '@gmail.com')) {
+            return null;
+        }
+
+        return Admin::query()
+            ->where('status', 'active')
+            ->where(function ($query) {
+                $query->whereRaw("LOWER(email) LIKE '%@gmail.com'")
+                    ->orWhereRaw("LOWER(email) LIKE '%@googlemail.com'");
+            })
+            ->get()
+            ->first(fn (Admin $candidate) => EmailIdentity::matches($candidate->email, $email));
+    }
+
+    private function redirectAdminTicket(string $frontend, Admin $admin): RedirectResponse
+    {
+        $ticket = Str::random(64);
+        Cache::put($this->adminTicketKey($ticket), $admin->id, now()->addMinutes(2));
+
+        return redirect("{$frontend}/admin/auth/google/complete?ticket={$ticket}");
     }
 
     private function ticketKey(string $ticket): string

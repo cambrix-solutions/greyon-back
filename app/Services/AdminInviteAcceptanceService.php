@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Admin;
 use App\Models\AdminInvite;
 use App\Models\Package;
+use App\Support\EmailIdentity;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 
@@ -25,6 +26,16 @@ class AdminInviteAcceptanceService
         $name = $identity['name'] ?? null;
 
         $admin = Admin::whereRaw('LOWER(email) = ?', [$email])->first();
+
+        if (! $admin && str_ends_with(EmailIdentity::normalize($email), '@gmail.com')) {
+            $admin = Admin::query()
+                ->where(function ($query) {
+                    $query->whereRaw("LOWER(email) LIKE '%@gmail.com'")
+                        ->orWhereRaw("LOWER(email) LIKE '%@googlemail.com'");
+                })
+                ->get()
+                ->first(fn (Admin $candidate) => EmailIdentity::matches($candidate->email, $email));
+        }
 
         if (! $admin) {
             $admin = Admin::create([

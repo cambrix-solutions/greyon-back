@@ -500,10 +500,140 @@ class AdminInviteTest extends TestCase
         $this->fakeGoogle('someone-else@example.com');
 
         $this->withSession(['admin_google_invite' => $token])->get('/admin/auth/google/callback?code=abc')
-            ->assertRedirectContains('error=invite_email_mismatch');
+            ->assertRedirectContains('/admin/accept-invite?token='.urlencode($token).'&error=invite_email_mismatch');
 
         $this->assertDatabaseMissing('admins', ['email' => 'someone-else@example.com']);
         $this->assertSame('pending', AdminInvite::findByToken($token)->status());
+    }
+
+    public function test_gmail_alias_invite_accepted_via_primary_address(): void
+    {
+        $this->actingAs($this->orgAdmin(), 'admin');
+        $seat = $this->seat();
+        $url = $this->postJson('/admin/invites', $this->invitePayload($seat, [
+            'email' => 'rernvirak5+greyon-prod@gmail.com',
+        ]), self::JSON)->json('inviteUrl');
+        $token = substr($url, strpos($url, 'token=') + 6);
+
+        $this->fakeGoogle('rernvirak5@gmail.com', 'g-alias');
+
+        $this->withSession(['admin_google_invite' => $token])->get('/admin/auth/google/callback?code=abc')
+            ->assertRedirectContains('https://spa.test/admin/auth/google/complete?ticket=');
+
+        $admin = Admin::where('email', 'rernvirak5@gmail.com')->first();
+        $this->assertNotNull($admin);
+        $this->assertSame('g-alias', $admin->google_id);
+        $this->assertSame([$seat->id], $admin->packages()->pluck('packages.id')->all());
+        $this->assertSame('accepted', AdminInvite::findByToken($token)->status());
+    }
+
+    public function test_gmail_dotted_variant_matches_invite(): void
+    {
+        $this->actingAs($this->orgAdmin(), 'admin');
+        $seat = $this->seat();
+        $url = $this->postJson('/admin/invites', $this->invitePayload($seat, [
+            'email' => 'rer.n.virak5@gmail.com',
+        ]), self::JSON)->json('inviteUrl');
+        $token = substr($url, strpos($url, 'token=') + 6);
+
+        $this->fakeGoogle('rernvirak5@gmail.com', 'g-dots');
+
+        $this->withSession(['admin_google_invite' => $token])->get('/admin/auth/google/callback?code=abc')
+            ->assertRedirectContains('/admin/auth/google/complete?ticket=');
+
+        $this->assertSame('accepted', AdminInvite::findByToken($token)->status());
+        $this->assertNotNull(Admin::where('email', 'rernvirak5@gmail.com')->first());
+    }
+
+    public function test_email_mismatch_with_invite_token_returns_to_accept_invite(): void
+    {
+        $this->actingAs($this->orgAdmin(), 'admin');
+        $url = $this->postJson('/admin/invites', $this->invitePayload($this->seat(), [
+            'email' => 'rernvirak5+greyon-prod@gmail.com',
+        ]), self::JSON)->json('inviteUrl');
+        $token = substr($url, strpos($url, 'token=') + 6);
+
+        $this->fakeGoogle('other.person@gmail.com');
+
+        $location = $this->withSession(['admin_google_invite' => $token])
+            ->get('/admin/auth/google/callback?code=abc')
+            ->headers->get('Location');
+
+        $this->assertSame(
+            'https://spa.test/admin/accept-invite?token='.urlencode($token).'&error=invite_email_mismatch',
+            $location
+        );
+        $this->assertSame('pending', AdminInvite::findByToken($token)->status());
+        $this->assertDatabaseMissing('admins', ['email' => 'other.person@gmail.com']);
+    }
+
+    public function test_existing_admin_using_guest_google_lands_on_admin_ticket_flow(): void
+    {
+        $admin = Admin::factory()->create([
+            'email' => 'staff@example.com',
+            'google_id' => null,
+            'status' => 'active',
+        ]);
+
+        $this->fakeGoogle('staff@example.com', 'g-staff');
+
+        $this->get('/auth/google/callback?code=abc')
+            ->assertRedirectContains('https://spa.test/admin/auth/google/complete?ticket=');
+
+        $admin->refresh();
+        $this->assertSame('g-staff', $admin->google_id);
+        $this->assertDatabaseMissing('users', ['email' => 'staff@example.com']);
+        $this->assertDatabaseMissing('users', ['google_id' => 'g-staff']);
+    }
+
+    public function test_guest_google_with_gmail_alias_pending_invite_lands_on_admin(): void
+    {
+        $this->actingAs($this->orgAdmin(), 'admin');
+        $seat = $this->seat();
+        $this->postJson('/admin/invites', $this->invitePayload($seat, [
+            'email' => 'rernvirak5+greyon-prod@gmail.com',
+        ]), self::JSON)->assertCreated();
+
+        $this->fakeGoogle('rernvirak5@gmail.com', 'g-guest-alias');
+
+        $this->get('/auth/google/callback?code=abc')
+            ->assertRedirectContains('https://spa.test/admin/auth/google/complete?ticket=');
+
+        $this->assertNotNull(Admin::where('email', 'rernvirak5@gmail.com')->first());
+        $this->assertDatabaseMissing('users', ['email' => 'rernvirak5@gmail.com']);
+        $this->assertSame(
+            'accepted',
+            AdminInvite::where('email', 'rernvirak5+greyon-prod@gmail.com')->latest('id')->first()->status()
+        );
+    }
+
+    public function test_non_gmail_plus_tag_is_not_folded(): void
+    {
+        $this->actingAs($this->orgAdmin(), 'admin');
+        $url = $this->postJson('/admin/invites', $this->invitePayload($this->seat(), [
+            'email' => 'dara+hotel@example.com',
+        ]), self::JSON)->json('inviteUrl');
+        $token = substr($url, strpos($url, 'token=') + 6);
+
+        $this->fakeGoogle('dara@example.com');
+        $this->withSession(['admin_google_invite' => $token])->get('/admin/auth/google/callback?code=abc')
+            ->assertRedirectContains('/admin/accept-invite?token='.urlencode($token).'&error=invite_email_mismatch');
+        $this->assertSame('pending', AdminInvite::findByToken($token)->status());
+    }
+
+    public function test_non_gmail_domains_still_match_case_insensitively(): void
+    {
+        $this->actingAs($this->orgAdmin(), 'admin');
+        $url = $this->postJson('/admin/invites', $this->invitePayload($this->seat(), [
+            'email' => 'dara+hotel@example.com',
+        ]), self::JSON)->json('inviteUrl');
+        $token = substr($url, strpos($url, 'token=') + 6);
+
+        $this->fakeGoogle('Dara+Hotel@Example.com', 'g-exact');
+        $this->withSession(['admin_google_invite' => $token])->get('/admin/auth/google/callback?code=abc')
+            ->assertRedirectContains('/admin/auth/google/complete?ticket=');
+        $this->assertSame('accepted', AdminInvite::findByToken($token)->status());
+        $this->assertNotNull(Admin::where('email', 'dara+hotel@example.com')->first());
     }
 
     public function test_google_sign_in_without_an_invite_needs_an_existing_admin(): void

@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   test:
-    name: Test · deploy
+    name: Test
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -44,24 +44,6 @@ jobs:
           QUEUE_CONNECTION: sync
           MAIL_MAILER: array
 
-      # Engine Coolify app uuid (different from SPA). Needs Bearer API token.
-      - name: Deploy (Coolify)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        env:
-          COOLIFY_DEPLOY_WEBHOOK: ${{ secrets.COOLIFY_DEPLOY_WEBHOOK }}
-          COOLIFY_API_TOKEN: ${{ secrets.COOLIFY_API_TOKEN }}
-        run: |
-          if [ -z "$COOLIFY_DEPLOY_WEBHOOK" ]; then
-            echo "COOLIFY_DEPLOY_WEBHOOK secret is missing (engine app deploy URL with uuid)"
-            exit 1
-          fi
-          if [ -z "$COOLIFY_API_TOKEN" ]; then
-            echo "COOLIFY_API_TOKEN secret is missing — Coolify → Keys & Tokens"
-            exit 1
-          fi
-          curl --fail --show-error --silent \
-            --request POST \
-            --header "Authorization: Bearer ${COOLIFY_API_TOKEN}" \
-            --header "Accept: application/json" \
-            "$COOLIFY_DEPLOY_WEBHOOK"
-          echo "Coolify engine deploy triggered"
+      # Deploy moved to docker-image.yml (build on GHA → GHCR → Coolify pull).
+      # Former main-push failures were a 401 from Coolify on this step; image
+      # workflow owns deploy and skips cleanly when secrets are missing.

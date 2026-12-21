@@ -1,0 +1,102 @@
+name: Docker image
+
+# Build the Coolify runtime image in GitHub Actions (not on the prod box),
+# push to GHCR, then trigger a Coolify redeploy that pulls :latest.
+# Independent of ci.yml — tests stay there; this owns image + deploy.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: docker-image-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/cambrix-solutions/greyon-back
+
+jobs:
+  build-push-deploy:
+    name: Build · push · deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Short SHA
+        id: meta
+        run: echo "sha=$(echo '${{ github.sha }}' | cut -c1-7)" >> "$GITHUB_OUTPUT"
+
+      - name: Install nixpacks
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -sL "https://github.com/railwayapp/nixpacks/releases/download/v1.41.0/nixpacks-v1.41.0-x86_64-unknown-linux-musl.tar.gz" \
+            | tar -xz -C "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          nixpacks --version
+
+      # Most faithful to prod: same nixpacks.toml → same PHP / nginx / php-fpm /
+      # supervisor / start.sh layout Coolify uses today. start.sh still runs at
+      # container start (migrations if RUN_MIGRATIONS, SeedAssetsSeeder, caches,
+      # storage:cors-map) so runtime Coolify env is used — nothing secret is baked in.
+      - name: Generate Dockerfile from nixpacks.toml
+        run: |
+          nixpacks build . --name greyon-back --out .
+          test -f .nixpacks/Dockerfile
+          test -f .nixpacks/build.sh
+          cat .nixpacks/build.sh
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # build-args match nixpacks build.sh (non-secret runtime defaults from
+      # nixpacks.toml [variables] + PORT=80). Coolify still injects DB/APP_KEY/MAIL/…
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: .nixpacks/Dockerfile
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:${{ steps.meta.outputs.sha }}
+          build-args: |
+            IS_LARAVEL=true
+            NIXPACKS_METADATA=php
+            NIXPACKS_PHP_ROOT_DIR=/app/public
+            PORT=80
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # Reuse existing repo secrets (same pair the old ci.yml deploy used).
+      # COOLIFY_DEPLOY_WEBHOOK = full POST URL, e.g.
+      #   https://coolify.ictcenter.blog/api/v1/deploy?uuid=<ENGINE_UUID>
+      # COOLIFY_API_TOKEN = Coolify API Bearer token.
+      # Skip cleanly when either is missing (do not fail the image push).
+      - name: Trigger Coolify deploy
+        env:
+          COOLIFY_DEPLOY_WEBHOOK: ${{ secrets.COOLIFY_DEPLOY_WEBHOOK }}
+          COOLIFY_API_TOKEN: ${{ secrets.COOLIFY_API_TOKEN }}
+        run: |
+          if [ -z "$COOLIFY_DEPLOY_WEBHOOK" ] || [ -z "$COOLIFY_API_TOKEN" ]; then
+            echo "COOLIFY_DEPLOY_WEBHOOK or COOLIFY_API_TOKEN missing — skipping deploy"
+            exit 0
+          fi
+          curl --fail --show-error --silent \
+            --request POST \
+            --header "Authorization: Bearer ${COOLIFY_API_TOKEN}" \
+            --header "Accept: application/json" \
+            "${COOLIFY_DEPLOY_WEBHOOK}"
+          echo "Coolify engine deploy triggered"

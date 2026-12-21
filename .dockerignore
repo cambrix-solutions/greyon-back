@@ -1,0 +1,24 @@
+.git
+.github
+.nixpacks-out
+.env
+.env.*
+!.env.example
+.phpunit.cache
+.phpunit.result.cache
+vendor
+node_modules
+storage/logs/*
+storage/framework/cache/data/*
+storage/framework/sessions/*
+storage/framework/views/*
+tests
+docs
+*.md
+!README.md
+pullmain.bat
+pushraa.bat
+greyon-documentation
+Claude outputs
+body.json
+postman

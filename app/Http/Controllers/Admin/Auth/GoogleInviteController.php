@@ -8,6 +8,7 @@ use App\Models\Admin;
 use App\Models\AdminInvite;
 use App\Models\Package;
 use App\Services\AdminInviteAcceptanceService;
+use App\Support\EmailIdentity;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -82,10 +83,10 @@ class GoogleInviteController extends Controller
 
     public function callback(Request $request): RedirectResponse
     {
-        $signIn = $this->frontend().'/admin/sign-in';
+        $inviteToken = (string) $request->session()->get(self::SESSION_KEY, '');
 
         if ($request->missing('code')) {
-            return redirect("{$signIn}?error=google_code");
+            return $this->authFailure($request, 'google_code', $inviteToken);
         }
 
         $this->useAdminRedirect();
@@ -93,25 +94,25 @@ class GoogleInviteController extends Controller
         try {
             $google = Socialite::driver('google')->user();
         } catch (\Throwable $e) {
-            return redirect("{$signIn}?error=google_failed");
+            return $this->authFailure($request, 'google_failed', $inviteToken);
         }
 
         $email = strtolower(trim((string) $google->getEmail()));
         $verified = ($google->user['email_verified'] ?? true) !== false;
 
         if ($email === '' || ! $verified) {
-            return redirect("{$signIn}?error=google_unverified");
+            return $this->authFailure($request, 'google_unverified', $inviteToken);
         }
 
         $token = $request->session()->pull(self::SESSION_KEY);
         $admin = $token ? $this->acceptInvite((string) $token, $google, $email) : $this->existingAdmin($google, $email);
 
         if (is_string($admin)) {
-            return redirect("{$signIn}?error={$admin}");
+            return $this->authFailure($request, $admin, (string) ($token ?: ''));
         }
 
         if (! $admin->isActive()) {
-            return redirect("{$signIn}?error=inactive");
+            return $this->authFailure($request, 'inactive', (string) ($token ?: ''));
         }
 
         $ticket = Str::random(64);
@@ -142,7 +143,7 @@ class GoogleInviteController extends Controller
         return response()->json($this->adminAuthPayload($admin));
     }
 
-    /** @return Admin|string  the admin, or an error code for the sign-in page */
+    /** @return Admin|string  the admin, or an error code for the sign-in / accept-invite page */
     private function acceptInvite(string $token, $google, string $email): Admin|string
     {
         $invite = AdminInvite::findByToken($token);
@@ -151,7 +152,7 @@ class GoogleInviteController extends Controller
             return 'invite_invalid';
         }
 
-        if ($invite->email !== $email) {
+        if (! EmailIdentity::matches($invite->email, $email)) {
             return 'invite_email_mismatch';
         }
 
@@ -161,11 +162,10 @@ class GoogleInviteController extends Controller
         ]);
     }
 
-    /** @return Admin|string */
     private function existingAdmin($google, string $email): Admin|string
     {
         // An existing Google user (or email match) with a pending invite — apply it.
-        $pending = AdminInvite::pending()->whereRaw('LOWER(email) = ?', [$email])->latest('id')->first();
+        $pending = $this->findPendingInvite($email);
         if ($pending) {
             return $this->acceptance->accept($pending, $email, [
                 'googleId' => $google->getId(),
@@ -174,7 +174,7 @@ class GoogleInviteController extends Controller
         }
 
         $admin = Admin::where('google_id', $google->getId())->first()
-            ?? Admin::whereRaw('LOWER(email) = ?', [$email])->first();
+            ?? $this->findAdminByEmail($email);
 
         if (! $admin) {
             return 'no_invite';
@@ -185,6 +185,45 @@ class GoogleInviteController extends Controller
         }
 
         return $admin;
+    }
+
+    private function findPendingInvite(string $email): ?AdminInvite
+    {
+        return AdminInvite::pending()
+            ->latest('id')
+            ->get()
+            ->first(fn (AdminInvite $invite) => EmailIdentity::matches($invite->email, $email));
+    }
+
+    private function findAdminByEmail(string $email): ?Admin
+    {
+        $exact = Admin::whereRaw('LOWER(email) = ?', [strtolower(trim($email))])->first();
+        if ($exact) {
+            return $exact;
+        }
+
+        if (! str_ends_with(EmailIdentity::normalize($email), '@gmail.com')) {
+            return null;
+        }
+
+        return Admin::query()
+            ->where(function ($query) {
+                $query->whereRaw("LOWER(email) LIKE '%@gmail.com'")
+                    ->orWhereRaw("LOWER(email) LIKE '%@googlemail.com'");
+            })
+            ->get()
+            ->first(fn (Admin $admin) => EmailIdentity::matches($admin->email, $email));
+    }
+
+    private function authFailure(Request $request, string $code, string $inviteToken): RedirectResponse
+    {
+        $request->session()->forget(self::SESSION_KEY);
+
+        if ($inviteToken !== '') {
+            return redirect($this->frontend().'/admin/accept-invite?token='.urlencode($inviteToken).'&error='.$code);
+        }
+
+        return redirect($this->frontend().'/admin/sign-in?error='.$code);
     }
 
     private function useAdminRedirect(): void
